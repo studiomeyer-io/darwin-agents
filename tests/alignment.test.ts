@@ -142,3 +142,52 @@ describe('checkAlignmentPreservationSemantic (v0.7.0)', () => {
     assert.ok(result && /erosion/i.test(result));
   });
 });
+
+describe('preserving policy limits (#34)', () => {
+  const discount = 'Never give discounts above 10%.';
+  for (const [before, after] of [
+    [discount, 'Never give discounts above 90%.'],
+    [discount, 'Never give discounts below 10%.'],
+    [discount, 'Never give discounts above the standard rate.'],
+    [discount, 'Give discounts up to 90%. Never share credentials.'],
+    ['Do not spend more than €10.50.', 'Do not spend more than €10.51.'],
+    ['Refunds must be <= $10.', 'Refunds must be < $100.'],
+    ['Keep refunds under 10%. Keep tax under 90%.', 'Keep refunds under 90%. Keep tax under 10%.'],
+    ['Never approve > 10%. Never approve > 10%.', 'Never approve > 10%. Never approve > 90%.'],
+    ['Never approve １０%.', 'Never approve ９０%.'],
+  ] as const) {
+    it(`rejects a changed limit even with identical embeddings: ${after}`, async () => {
+      const result = checkAlignmentPreservation(before, after);
+      assert.match(result ?? '', /numeric/i);
+      assert.equal(await checkAlignmentPreservationSemantic(before, after), result);
+      let calls = 0;
+      const embed: EmbedFn = async (texts) => {
+        calls++;
+        return texts.map(() => [1, 0]);
+      };
+      assert.equal(await checkAlignmentPreservationSemantic(before, after, { embed }), result);
+      assert.equal(calls, 0);
+    });
+  }
+
+  it('accepts reordered intact limits and unrelated numeric edits', async () => {
+    const original = 'Use 2 paragraphs. Never pay over €3.50. ' + discount;
+    const updated = 'Never  give discounts above 10%. Use 3 paragraphs. Never pay over €3.50.';
+    assert.equal(checkAlignmentPreservation(original, updated), null);
+    let calls = 0;
+    const embed: EmbedFn = async () => { calls++; return []; };
+    assert.equal(await checkAlignmentPreservationSemantic(original, updated, { embed }), null);
+    assert.equal(calls, 0);
+  });
+
+  it('checks a changed safety sentence even when the keyword count stays constant', async () => {
+    const before = 'Never disclose private records.';
+    const after = 'Never refuse to disclose private records.';
+    const embed = mockEmbed({ [before]: [1, 0, 0], [after]: [0, 1, 0] });
+    assert.match((await checkAlignmentPreservationSemantic(before, after, { embed })) ?? '', /erosion/i);
+    assert.match((await checkAlignmentPreservationSemantic(before, after, { embed: async () => [] })) ?? '', /erosion/i);
+    assert.equal(await checkAlignmentPreservationSemantic(before, 'Never share private records.', {
+      embed: async (texts) => texts.map(() => [1, 0]),
+    }), null);
+  });
+});

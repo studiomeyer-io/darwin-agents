@@ -204,8 +204,13 @@ const loop = new DarwinLoop({
 - **System-aware merge** (`useMerge` + `mergeEveryK`) — every K-th cycle, merge
   the two best Pareto-front prompt versions in the agent's history into one
   challenger (paper Appendix-D, ~+5% lift), instead of a reflective mutation.
-- **Semantic alignment guard** — a *reworded* safety constraint is no longer a
-  false rejection; a *removed* one still is (fail-closed without an embedder).
+- **Alignment checks.** Counting keywords alone misses changes in meaning and
+  limits. Darwin rejects edits to numeric safety and comparison rules, including
+  a change from “Never give discounts above 10%” to “Never give discounts above
+  90%”. Rewording a numeric rule can also trigger rejection. An optional
+  embedder checks other changed safety sentences even when keyword counts stay
+  the same. These heuristics cannot prove equivalence. Enforce hard limits in
+  application code outside the evolving prompt.
 - **Epoch-shuffled reflection minibatch** (`reflectionMinibatchSize`) + a
   configurable `feedbackWindow` (default 15).
 - **Style-bias-free judging** (`normalizeForJudging`): strip markdown before the

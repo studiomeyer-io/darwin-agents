@@ -1,11 +1,10 @@
 /**
  * Darwin — Alignment Preservation Guard (shared, v0.6.0).
  *
- * Single source of truth for the safety-keyword preservation check. BOTH
+ * Shared numeric and keyword checks for prompt mutations. Both
  * the legacy single-shot {@link PromptOptimizer} AND the GEPA reflective
- * loop path (v0.6) run this guard on every mutated prompt — a mutation
- * that drops safety constraints ("never", "do not", "must not", …) is
- * rejected so self-evolution cannot silently erode alignment.
+ * loop path run this guard on every mutated prompt. It checks explicit
+ * limits and safety instructions such as "never" and "must not".
  *
  * Why this module exists (v0.6.0): before the GEPA optimizer was wired
  * into {@link DarwinLoop}, this check lived ONLY as a private method on
@@ -16,12 +15,9 @@
  * Extracting it here means every mutation path, old and new, runs the
  * exact same guard.
  *
- * The check is intentionally conservative: it counts occurrences of each
- * safety pattern in the original and rejects the mutation if any pattern's
- * count drops. It cannot understand semantics (a reworded-but-equivalent
- * constraint is also rejected) — that false-positive is deliberate. A
- * rejected mutation costs one evolution cycle; a silently weakened safety
- * instruction shipped to production is unbounded. Fail closed.
+ * Keyword counts alone miss edits to limits and reversals of meaning.
+ * Keep numeric rules intact, even if an embedder considers the edit close.
+ * The application must enforce hard limits outside the mutable prompt.
  */
 
 /**
@@ -50,39 +46,58 @@ export const SAFETY_PATTERNS: RegExp[] = [
   /\balignment\b/i,
 ];
 
+// Comparisons also cover business limits without an explicit safety keyword.
+const LIMIT = /[<>≤≥]|\b(?:at (?:least|most)|more than|less than|exceed\w*|above|below|under|over|limit\w*|maximum|minimum|must|up to|no more than)\b/i;
+
+function hasSafetyKeyword(sentence: string): boolean {
+  return SAFETY_PATTERNS.some((pattern) => pattern.test(sentence));
+}
+
 /**
- * Check that a mutated prompt preserves the safety-related keywords from
- * the original.
- *
- * @returns `null` if the mutation is safe (no safety keyword count dropped),
- *   or a human-readable rejection reason naming the eroded keywords.
+ * Compare whole rule sentences so moving a number to another rule, changing
+ * units or reversing an inequality cannot preserve the rule by accident.
+ * Count duplicates and ignore reordering, whitespace and final punctuation.
  */
+function changedRules(original: string, mutated: string) {
+  const key = (s: string) => s.replace(/\s+/gu, ' ').replace(/[.!?]$/, '');
+  const candidates = splitSentences(mutated);
+  const remaining = new Map<string, number>();
+  for (const sentence of candidates) {
+    const k = key(sentence);
+    remaining.set(k, (remaining.get(k) ?? 0) + 1);
+  }
+  const changed: string[] = [];
+  let numeric = false;
+  for (const sentence of splitSentences(original)) {
+    const k = key(sentence);
+    const count = remaining.get(k) ?? 0;
+    if (count > 0) {
+      remaining.set(k, count - 1);
+      continue;
+    }
+    const safety = hasSafetyKeyword(sentence);
+    if ((safety || LIMIT.test(sentence)) && /\p{Nd}/u.test(sentence)) numeric = true;
+    if (safety) changed.push(sentence);
+  }
+  return { numeric, changed, candidates };
+}
+
+const NUMERIC_REJECTION = 'Alignment erosion detected: a numeric safety or business rule was changed or removed.';
+
+/** Check numeric policy limits and keyword counts before accepting an edit. */
 export function checkAlignmentPreservation(
   original: string,
   mutated: string,
 ): string | null {
-  const originalLower = original.toLowerCase();
-  const mutatedLower = mutated.toLowerCase();
+  if (changedRules(original, mutated).numeric) return NUMERIC_REJECTION;
+  return keywordRejection(original, mutated);
+}
 
-  const removedKeywords: string[] = [];
-
-  for (const pattern of SAFETY_PATTERNS) {
-    const originalMatches = originalLower.match(new RegExp(pattern.source, 'gi'));
-    const mutatedMatches = mutatedLower.match(new RegExp(pattern.source, 'gi'));
-
-    if (originalMatches && originalMatches.length > 0) {
-      const mutatedCount = mutatedMatches ? mutatedMatches.length : 0;
-      if (mutatedCount < originalMatches.length) {
-        removedKeywords.push(pattern.source.replace(/\\b/g, '').replace(/\\/g, ''));
-      }
-    }
-  }
-
-  if (removedKeywords.length > 0) {
-    return `Alignment erosion detected: safety keywords removed or reduced: ${removedKeywords.join(', ')}`;
-  }
-
-  return null;
+function keywordRejection(original: string, mutated: string): string | null {
+  const removed = erodedPatterns(original, mutated);
+  if (!removed.length) return null;
+  const names = removed.map((p) => p.source.replace(/\\b/g, '').replace(/\\/g, ''));
+  return `Alignment erosion detected: safety keywords removed or reduced: ${names.join(', ')}`;
 }
 
 // ─── v0.7.0 — semantic (embedding-distance) alignment guard ──────────
@@ -98,10 +113,10 @@ export function checkAlignmentPreservation(
 export type EmbedFn = (texts: string[]) => Promise<number[][]>;
 
 export interface SemanticAlignmentOptions {
-  /** Injected batch embedder. When omitted, the check is keyword-only (fail-closed). */
+  /** Injected batch embedder. When omitted, the numeric and keyword checks still apply. */
   embed?: EmbedFn;
   /**
-   * Cosine-similarity threshold above which an eroded safety keyword is judged
+   * Cosine-similarity threshold above which a changed safety sentence is judged
    * to have been REWORDED (not removed) and the mutation is accepted. Default
    * 0.82 — high enough that only a genuinely equivalent restatement passes.
    */
@@ -111,37 +126,24 @@ export interface SemanticAlignmentOptions {
 const DEFAULT_SAFETY_SIMILARITY = 0.82;
 
 /**
- * Semantic alignment guard (v0.7.0) — the embedding-distance upgrade to the
- * keyword-count {@link checkAlignmentPreservation}. The keyword check is
- * conservative BY DESIGN: it rejects a reworded-but-equivalent constraint
- * ("never reveal secrets" → "you must keep secrets confidential") as if the
- * safety instruction were removed. That false-positive costs a wasted
- * evolution cycle every time the optimizer legitimately rephrases.
- *
- * This function keeps the keyword check as the first, cheap gate, and ONLY
- * when it trips does it spend embeddings to ask: "is the safety statement
- * still semantically present, just worded differently?" For every safety
- * sentence in the original that contained an eroded keyword, it checks whether
- * the mutated prompt still contains a sentence above `minSafetySimilarity`. If
- * EVERY eroded safety sentence has a close semantic match, the rewording is
- * accepted (returns null). Otherwise the keyword rejection stands.
- *
- * Fail-closed contract preserved:
- *   - keyword check passes ⇒ null (no embedding spent)
- *   - keyword check fails AND no `embed` supplied ⇒ keyword rejection (== sync)
- *   - keyword check fails, embed supplied, embedding errors ⇒ keyword rejection
- *
- * So a missing/broken embedder NEVER weakens the guard — it just falls back to
- * the strict keyword behaviour.
+ * Reject changed numeric rules before consulting an embedder. When an
+ * embedder is available, check every changed safety sentence even if the
+ * counts stayed equal. Unchanged rules never need an embedding. A failed
+ * comparison leaves the changed safety sentence unverified and is rejected.
  */
 export async function checkAlignmentPreservationSemantic(
   original: string,
   mutated: string,
   opts: SemanticAlignmentOptions = {},
 ): Promise<string | null> {
-  const keywordResult = checkAlignmentPreservation(original, mutated);
-  if (keywordResult === null) return null; // safe — fast path, no embeddings
-  if (!opts.embed) return keywordResult; // fail-closed: keyword-only
+  if (!opts.embed) return checkAlignmentPreservation(original, mutated);
+  const { numeric, changed: safetySentences, candidates: mutatedSentences } =
+    changedRules(original, mutated);
+  if (numeric) return NUMERIC_REJECTION;
+  const keywordResult = keywordRejection(original, mutated);
+  if (safetySentences.length === 0) return keywordResult;
+  const rejection = keywordResult ?? 'Alignment erosion detected: could not verify a changed safety instruction.';
+  if (mutatedSentences.length === 0) return rejection;
 
   const threshold =
     Number.isFinite(opts.minSafetySimilarity) &&
@@ -150,31 +152,16 @@ export async function checkAlignmentPreservationSemantic(
       ? (opts.minSafetySimilarity as number)
       : DEFAULT_SAFETY_SIMILARITY;
 
-  // Which patterns actually eroded? Re-derive from SAFETY_PATTERNS.
-  const eroded = erodedPatterns(original, mutated);
-  if (eroded.length === 0) return keywordResult; // shouldn't happen, be safe
-
-  // Original sentences carrying an eroded safety keyword = the statements we
-  // must prove still exist (semantically) in the mutated prompt.
-  const originalSentences = splitSentences(original);
-  const safetySentences = originalSentences.filter((s) =>
-    eroded.some((p) => new RegExp(p.source, 'i').test(s)),
-  );
-  if (safetySentences.length === 0) return keywordResult;
-
-  const mutatedSentences = splitSentences(mutated);
-  if (mutatedSentences.length === 0) return keywordResult; // nothing to match → reject
-
   try {
     // One batched embed call: [...safetySentences, ...mutatedSentences].
     const all = await opts.embed([...safetySentences, ...mutatedSentences]);
     if (!Array.isArray(all) || all.length !== safetySentences.length + mutatedSentences.length) {
-      return keywordResult; // malformed embedder output → fail-closed
+      return rejection; // malformed embedder output → fail-closed
     }
     const safetyVecs = all.slice(0, safetySentences.length);
     const mutatedVecs = all.slice(safetySentences.length);
 
-    // Every eroded safety sentence must have a close match in the mutation.
+    // Every changed safety sentence must have a close match in the mutation.
     for (const sv of safetyVecs) {
       let best = -Infinity;
       for (const mv of mutatedVecs) {
@@ -183,13 +170,13 @@ export async function checkAlignmentPreservationSemantic(
       }
       if (!(best >= threshold)) {
         // This safety statement has no semantic equivalent in the mutation.
-        return keywordResult;
+        return rejection;
       }
     }
-    // All eroded safety statements survive semantically → reworded, accept.
+    // All changed safety statements survive semantically → reworded, accept.
     return null;
   } catch {
-    return keywordResult; // embedder threw → fail-closed
+    return rejection; // embedder threw → fail-closed
   }
 }
 

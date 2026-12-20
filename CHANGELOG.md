@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-20
+
+### Fixed
+
+- The alignment guard now rejects changes to numeric limits in safety rules
+  even when the keyword count stays the same. For example, raising a discount
+  limit from 10% to 90% fails both the keyword and semantic checks. The
+  semantic check compares changed sentences and still accepts reordered
+  rules with their limits intact. See [#34](https://github.com/studiomeyer-io/darwin-agents/issues/34)
+  and [#36](https://github.com/studiomeyer-io/darwin-agents/pull/36).
+
 ## [0.18.0] - 2026-09-04
 
 v0.17 shipped the approval gate and, in the same README, named what it did not

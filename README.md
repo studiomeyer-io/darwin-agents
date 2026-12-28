@@ -769,6 +769,40 @@ for the full closed-loop pattern: fetch relevant lessons → render them as
 prompt context → run the agent → persist critic findings → next run sees
 last run's lessons.
 
+### Native StudioMeyer Memory (`nex_*`)
+
+The generic bridge above stays the adapter for `memory_learn` / `memory_search`.
+StudioMeyer Memory (`mcp-nex`) uses its own tools and a session context.
+Use the native bridge for that server:
+
+```typescript
+import { createNexMemoryBridge, type NexMcpToolCaller } from 'darwin-agents/memory/nex';
+
+const caller: NexMcpToolCaller = {
+  async callTool(name, args) {
+    return mcpClient.callTool({ name, arguments: args });
+  },
+};
+
+const memory = createNexMemoryBridge({
+  caller,
+  context: {
+    conversationId: 'experiment-42',
+    project: 'darwin-working',
+    agentId: 'darwin-critic',
+  },
+});
+
+await memory.startSession();
+const prior = await memory.loadPriorKnowledge({ query: 'time questions', entityNames: ['mcp-nex'] });
+await memory.learn({ category: 'pattern', content: 'Open named entities after search.' });
+```
+
+`QUARANTINE` and tool error codes are returned as `{ status, code, message, raw }`.
+The bridge does not rewrite a held write, and it never calls replace, delete
+or hygiene tools. Point `caller` at the working Memory tenant; do not put
+tokens or private URLs in source. Details: [`examples/nex-memory-bridge.ts`](examples/nex-memory-bridge.ts).
+
 ## How Evolution Works
 
 <!-- REAL_METRICS_START -->

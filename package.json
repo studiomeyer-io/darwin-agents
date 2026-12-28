@@ -37,6 +37,10 @@
       "import": "./dist/examples/mcp-memory-bridge.js",
       "types": "./dist/examples/mcp-memory-bridge.d.ts"
     },
+    "./memory/nex": {
+      "import": "./dist/examples/nex-memory-bridge.js",
+      "types": "./dist/examples/nex-memory-bridge.d.ts"
+    },
     "./memory/closed-loop": {
       "import": "./dist/examples/memory-darwin-integration.js",
       "types": "./dist/examples/memory-darwin-integration.d.ts"

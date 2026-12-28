@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Native StudioMeyer Memory bridge (`NexMemoryBridge`) for `mcp-nex`
+  tools `nex_session_start`, `nex_search`, `nex_entity_open`, `nex_learn`
+  and `nex_entity_observe`. Import as `darwin-agents/memory/nex`. The
+  generic `darwin-agents/memory/bridge` adapter is unchanged. The new
+  bridge takes an injectable MCP tool caller, attaches
+  `conversationId` / `project` / `agentId` on every call, writes dated
+  facts, and returns `QUARANTINE` or server error codes as structured
+  results without rewriting the payload.
+
 ## [0.18.1] - 2026-12-20
 
 ### Fixed

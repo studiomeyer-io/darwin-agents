@@ -67,6 +67,65 @@ What to learn:
 - Tolerant response parsing (works with raw `content[].text` envelopes, `structuredContent`, plain arrays)
 - Why **zero hard deps** matters: Darwin keeps `peerDependencies` only, the bridge follows the same rule
 
+## nex-memory-bridge.ts
+
+Native StudioMeyer Memory bridge for `mcp-nex`. Speaks `nex_session_start`, `nex_search`, `nex_entity_open`, `nex_learn` and `nex_entity_observe` with a fixed `conversationId` / `project` / `agentId` context.
+
+This module sits **beside** `mcp-memory-bridge.ts`. The generic bridge still defaults to `memory_learn` / `memory_search`. Import the native bridge as `darwin-agents/memory/nex`.
+
+```bash
+npx tsx examples/nex-memory-bridge.ts
+```
+
+The demo uses an in-memory mock caller. No live server, no keys.
+
+Wire a real MCP client by implementing `NexMcpToolCaller`:
+
+```typescript
+import { createNexMemoryBridge, type NexMcpToolCaller } from 'darwin-agents/memory/nex';
+
+const caller: NexMcpToolCaller = {
+  async callTool(name, args) {
+    // Delegate to your MCP client. Do not put tokens in source.
+    return mcpClient.callTool({ name, arguments: args });
+  },
+};
+
+const memory = createNexMemoryBridge({
+  caller,
+  context: {
+    conversationId: 'experiment-42',
+    project: 'darwin-working',
+    agentId: 'darwin-critic',
+  },
+});
+
+await memory.startSession({ focus: 'intake_and_hypothesize' });
+const prior = await memory.loadPriorKnowledge({
+  query: 'rejected prompt reasons',
+  entityNames: ['Darwin'],
+});
+await memory.learn({
+  category: 'mistake',
+  content: 'Stage-1 mini-eval failed on time questions.',
+});
+await memory.observe({
+  entityName: 'Darwin',
+  fact: {
+    keyword: 'Eval',
+    statement: 'Stage-1 mini-eval failed on time questions',
+    source: 'Darwin',
+  },
+});
+```
+
+What to learn:
+
+- Session context is attached to every call; extra MCP fields can be forwarded, but `conversationId` / `project` / `agentId` always win
+- Facts are written as `"Stichwort, Stand TT.MM.JJJJ (Quelle): Aussage."`
+- `QUARANTINE` and server error codes come back as structured results — the bridge does not reword and retry
+- Hygiene, replace and delete tools are not part of this bridge
+
 ## memory-darwin-integration.ts (new in v0.4.7)
 
 End-to-end demo: closed-loop persistence + lesson injection in three lines.

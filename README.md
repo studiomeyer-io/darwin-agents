@@ -795,8 +795,22 @@ const memory = createNexMemoryBridge({
 
 await memory.startSession();
 const prior = await memory.loadPriorKnowledge({ query: 'time questions', entityNames: ['mcp-nex'] });
-await memory.learn({ category: 'pattern', content: 'Open named entities after search.' });
+await memory.learn({
+  category: 'mistake',
+  content: 'Stage-1 mini-eval failed on time questions.',
+  experiment: {
+    splitId: 'stage1-mini',
+    wins: 12,
+    regressions: 3,
+    pValue: 0.04,
+    failureMode: 'time-questions',
+    sealedExposures: 1,
+  },
+});
 ```
+
+Optional `experiment` metadata is stored as learn tags (`failureMode:…`,
+`splitId:…`). Question ids and gold answers are rejected before the write.
 
 `QUARANTINE` and tool error codes are returned as `{ status, code, message, raw }`.
 The bridge does not rewrite a held write, and it never calls replace, delete

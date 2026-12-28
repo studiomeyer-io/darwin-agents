@@ -16,6 +16,7 @@ import {
   extractNexPayload,
   formatNexFact,
   formatNexFactDate,
+  parseExperimentMetadata,
   type NexMcpToolCaller,
 } from '../examples/nex-memory-bridge.js';
 
@@ -271,6 +272,66 @@ describe('NexMemoryBridge write path', () => {
     assert.deepEqual(learn.args.tags, ['darwin', 'nex']);
   });
 
+  it('learn stores typed experiment metadata as tags', async () => {
+    const { bridge, calls } = createBridge();
+    const result = await bridge.learn({
+      category: 'mistake',
+      content: 'Stage-1 mini-eval missed the time-question failure mode.',
+      tags: ['darwin', 'eval'],
+      experiment: {
+        splitId: 'stage1-mini',
+        wins: 12,
+        regressions: 3,
+        pValue: 0.04,
+        failureMode: 'time-questions',
+        sealedExposures: 1,
+      },
+    });
+    assert.equal(result.status, 'ok');
+    const learn = calls.find((c) => c.name === 'nex_learn');
+    assert.ok(learn);
+    assert.deepEqual(learn.args.tags, [
+      'darwin',
+      'eval',
+      'splitId:stage1-mini',
+      'wins:12',
+      'regressions:3',
+      'pValue:0.04',
+      'failureMode:time-questions',
+      'sealedExposures:1',
+    ]);
+  });
+
+  it('rejects questionIds and goldAnswers in experiment metadata', async () => {
+    const { bridge, calls } = createBridge();
+    await assert.rejects(
+      () =>
+        bridge.learn({
+          category: 'mistake',
+          content: 'leaky write',
+          experiment: {
+            splitId: 'stage1-mini',
+            questionIds: ['q-17', 'q-18'],
+          } as never,
+        }),
+      (err: unknown) =>
+        err instanceof NexMemoryError &&
+        err.kind === 'validation' &&
+        err.code === 'FORBIDDEN_EXPERIMENT_FIELD',
+    );
+    await assert.rejects(
+      () =>
+        bridge.learn({
+          category: 'mistake',
+          content: 'leaky write',
+          extra: { goldAnswers: ['Paris'] },
+        }),
+      (err: unknown) =>
+        err instanceof NexMemoryError && err.code === 'FORBIDDEN_EXPERIMENT_FIELD',
+    );
+    assert.equal(calls.filter((c) => c.name === 'nex_learn').length, 0);
+  });
+
   it('observe writes a dated fact and never calls replace/delete tools', async () => {
     const { bridge, calls } = createBridge();
     const result = await bridge.observe({
@@ -357,6 +418,32 @@ describe('NexMemoryBridge quarantine and errors', () => {
         err instanceof NexMemoryError &&
         err.kind === 'tool' &&
         err.code === 'VALIDATION_ERROR',
+    );
+  });
+});
+
+describe('experiment metadata validation', () => {
+  it('accepts the allow-listed experiment fields', () => {
+    const parsed = parseExperimentMetadata({
+      splitId: 'holdout-a',
+      wins: 4,
+      regressions: 1,
+      pValue: 0.2,
+      failureMode: 'missing-detail',
+      sealedExposures: 0,
+    });
+    assert.equal(parsed.failureMode, 'missing-detail');
+    assert.equal(parsed.sealedExposures, 0);
+  });
+
+  it('rejects nested gold_answers and unknown keys', () => {
+    assert.throws(
+      () => parseExperimentMetadata({ splitId: 'x', nested: { gold_answers: ['secret'] } }),
+      (err: unknown) => err instanceof NexMemoryError && err.code === 'FORBIDDEN_EXPERIMENT_FIELD',
+    );
+    assert.throws(
+      () => parseExperimentMetadata({ splitId: 'x', hypothesis: 'rewrite retrieval' }),
+      (err: unknown) => err instanceof NexMemoryError && err.code === 'VALIDATION_ERROR',
     );
   });
 });

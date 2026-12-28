@@ -12,6 +12,10 @@
   `conversationId` / `project` / `agentId` on every call, writes dated
   facts, and returns `QUARANTINE` or server error codes as structured
   results without rewriting the payload.
+- `NexMemoryBridge.learn()` accepts optional typed experiment metadata
+  (`splitId`, `wins`, `regressions`, `pValue`, `failureMode`,
+  `sealedExposures`) and stores it as searchable learn tags. Question
+  ids and gold answers are rejected in types and at runtime.
 
 ## [0.18.1] - 2026-12-20
 

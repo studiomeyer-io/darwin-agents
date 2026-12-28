@@ -201,6 +201,79 @@ export type NexLearnCategory =
   | 'security'
   | 'deployment_event';
 
+/**
+ * Optional experiment metadata stored with a learning so a later
+ * rejection lookup can find dead ends by split and failure mode.
+ *
+ * Allowed keys only. Question ids and gold answers stay out of Memory
+ * (anti-overfitting information barrier).
+ */
+export interface NexExperimentMetadata {
+  splitId?: string;
+  wins?: number;
+  regressions?: number;
+  pValue?: number;
+  failureMode?: string;
+  sealedExposures?: number;
+}
+
+/** Compile-time barrier: leak keys cannot be assigned onto experiment metadata. */
+export type NexForbiddenExperimentKey =
+  | 'questionIds'
+  | 'questionId'
+  | 'question_ids'
+  | 'question_id'
+  | 'goldAnswers'
+  | 'goldAnswer'
+  | 'gold_answers'
+  | 'gold_answer'
+  | 'goldSolutions'
+  | 'gold_solutions'
+  | 'referenceAnswers'
+  | 'reference_answers'
+  | 'expectedAnswers'
+  | 'expected_answers'
+  | 'musterloesungen'
+  | 'musterlosungen';
+
+export type NexSafeExperimentMetadata = NexExperimentMetadata & {
+  [K in NexForbiddenExperimentKey]?: never;
+};
+
+export const NEX_EXPERIMENT_METADATA_KEYS = [
+  'splitId',
+  'wins',
+  'regressions',
+  'pValue',
+  'failureMode',
+  'sealedExposures',
+] as const;
+
+export const NEX_FORBIDDEN_EXPERIMENT_KEYS = [
+  'questionIds',
+  'questionId',
+  'question_ids',
+  'question_id',
+  'goldAnswers',
+  'goldAnswer',
+  'gold_answers',
+  'gold_answer',
+  'goldSolutions',
+  'gold_solutions',
+  'referenceAnswers',
+  'reference_answers',
+  'expectedAnswers',
+  'expected_answers',
+  'musterloesungen',
+  'musterlosungen',
+] as const;
+
+const NEX_EXPERIMENT_KEY_SET: ReadonlySet<string> = new Set(NEX_EXPERIMENT_METADATA_KEYS);
+
+/** nex_learn tag cap used by hosted Memory. */
+const NEX_LEARN_TAG_LIMIT = 20;
+const NEX_LEARN_TAG_MAX_LENGTH = 200;
+
 export interface NexLearnInput {
   category: NexLearnCategory;
   content: string;
@@ -208,6 +281,8 @@ export interface NexLearnInput {
   confidence?: number;
   source?: 'session' | 'user' | 'research' | 'import' | 'automated';
   memoryType?: 'episodic' | 'semantic';
+  /** Optional typed experiment stats. Serialized onto learn tags. */
+  experiment?: NexSafeExperimentMetadata;
   extra?: NexExtraArgs;
 }
 
@@ -484,6 +559,180 @@ function requireNonEmpty(value: string, field: string): string {
   return trimmed;
 }
 
+function normalizeMetadataKey(key: string): string {
+  return key.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+const FORBIDDEN_EXPERIMENT_KEY_SET: ReadonlySet<string> = new Set(
+  NEX_FORBIDDEN_EXPERIMENT_KEYS.map((key) => normalizeMetadataKey(key)),
+);
+
+function isForbiddenExperimentKey(key: string): boolean {
+  const normalized = normalizeMetadataKey(key);
+  if (FORBIDDEN_EXPERIMENT_KEY_SET.has(normalized)) return true;
+  return (
+    normalized.includes('questionid') ||
+    normalized.includes('goldanswer') ||
+    normalized.includes('goldsolution') ||
+    normalized.includes('referenceanswer') ||
+    normalized.includes('expectedanswer') ||
+    normalized.includes('musterlosung') ||
+    normalized.includes('musterloesung')
+  );
+}
+
+function throwForbiddenExperimentField(path: string): never {
+  throw new NexMemoryError({
+    message: `experiment metadata must not include question ids or gold answers (${path})`,
+    kind: 'validation',
+    code: 'FORBIDDEN_EXPERIMENT_FIELD',
+  });
+}
+
+/**
+ * Walk a write payload and reject leaked eval items.
+ * Used for experiment metadata and for `extra` on learn/observe.
+ */
+export function assertNoEvalLeak(value: unknown, path = 'payload'): void {
+  if (value == null) return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertNoEvalLeak(item, `${path}[${index}]`));
+    return;
+  }
+  if (typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const childPath = `${path}.${key}`;
+    if (isForbiddenExperimentKey(key)) throwForbiddenExperimentField(childPath);
+    assertNoEvalLeak(child, childPath);
+  }
+}
+
+function requireFiniteNumber(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new NexMemoryError({
+      message: `${field} must be a finite number`,
+      kind: 'validation',
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  return value;
+}
+
+function requireNonNegativeInt(value: unknown, field: string): number {
+  const n = requireFiniteNumber(value, field);
+  if (!Number.isInteger(n) || n < 0) {
+    throw new NexMemoryError({
+      message: `${field} must be a non-negative integer`,
+      kind: 'validation',
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  return n;
+}
+
+/**
+ * Validate optional experiment metadata. Unknown keys and eval leaks
+ * fail closed; the original object is never rewritten.
+ */
+export function parseExperimentMetadata(input: unknown): NexExperimentMetadata {
+  if (input == null) return {};
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new NexMemoryError({
+      message: 'experiment metadata must be an object',
+      kind: 'validation',
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  assertNoEvalLeak(input, 'experiment');
+  const raw = input as Record<string, unknown>;
+  const parsed: NexExperimentMetadata = {};
+  for (const key of Object.keys(raw)) {
+    if (!NEX_EXPERIMENT_KEY_SET.has(key)) {
+      throw new NexMemoryError({
+        message: `unknown experiment metadata key "${key}"`,
+        kind: 'validation',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+  }
+  if (raw.splitId !== undefined) {
+    if (typeof raw.splitId !== 'string') {
+      throw new NexMemoryError({
+        message: 'experiment.splitId must be a string',
+        kind: 'validation',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    parsed.splitId = requireNonEmpty(raw.splitId, 'experiment.splitId');
+  }
+  if (raw.failureMode !== undefined) {
+    if (typeof raw.failureMode !== 'string') {
+      throw new NexMemoryError({
+        message: 'experiment.failureMode must be a string',
+        kind: 'validation',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    parsed.failureMode = requireNonEmpty(raw.failureMode, 'experiment.failureMode');
+  }
+  if (raw.wins !== undefined) parsed.wins = requireNonNegativeInt(raw.wins, 'experiment.wins');
+  if (raw.regressions !== undefined) {
+    parsed.regressions = requireNonNegativeInt(raw.regressions, 'experiment.regressions');
+  }
+  if (raw.sealedExposures !== undefined) {
+    parsed.sealedExposures = requireNonNegativeInt(raw.sealedExposures, 'experiment.sealedExposures');
+  }
+  if (raw.pValue !== undefined) {
+    const pValue = requireFiniteNumber(raw.pValue, 'experiment.pValue');
+    if (pValue < 0 || pValue > 1) {
+      throw new NexMemoryError({
+        message: 'experiment.pValue must be between 0 and 1',
+        kind: 'validation',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    parsed.pValue = pValue;
+  }
+  return parsed;
+}
+
+/** Encode validated experiment metadata as searchable learn tags. */
+export function experimentMetadataToTags(metadata: NexExperimentMetadata): string[] {
+  const tags: string[] = [];
+  if (metadata.splitId !== undefined) tags.push(`splitId:${metadata.splitId}`);
+  if (metadata.wins !== undefined) tags.push(`wins:${metadata.wins}`);
+  if (metadata.regressions !== undefined) tags.push(`regressions:${metadata.regressions}`);
+  if (metadata.pValue !== undefined) tags.push(`pValue:${metadata.pValue}`);
+  if (metadata.failureMode !== undefined) tags.push(`failureMode:${metadata.failureMode}`);
+  if (metadata.sealedExposures !== undefined) tags.push(`sealedExposures:${metadata.sealedExposures}`);
+  for (const tag of tags) {
+    if (tag.length > NEX_LEARN_TAG_MAX_LENGTH) {
+      throw new NexMemoryError({
+        message: `experiment tag exceeds ${NEX_LEARN_TAG_MAX_LENGTH} characters`,
+        kind: 'validation',
+        code: 'VALIDATION_ERROR',
+      });
+    }
+  }
+  return tags;
+}
+
+function mergeLearnTags(base: string[] | undefined, experimentTags: string[]): string[] | undefined {
+  if ((!base || base.length === 0) && experimentTags.length === 0) return base;
+  const merged: string[] = [];
+  for (const tag of [...(base ?? []), ...experimentTags]) {
+    if (!merged.includes(tag)) merged.push(tag);
+  }
+  if (merged.length > NEX_LEARN_TAG_LIMIT) {
+    throw new NexMemoryError({
+      message: `learn tags exceed the Memory limit of ${NEX_LEARN_TAG_LIMIT}`,
+      kind: 'validation',
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  return merged;
+}
+
 /**
  * Documented assumption: `project` is a first-class argument on session,
  * search and learn. Entity open/observe inherit the session project set
@@ -651,13 +900,16 @@ export class NexMemoryBridge {
         code: 'VALIDATION_ERROR',
       });
     }
+    if (input.extra) assertNoEvalLeak(input.extra, 'learn.extra');
+    const experiment = input.experiment !== undefined ? parseExperimentMetadata(input.experiment) : {};
+    const tags = mergeLearnTags(input.tags, experimentMetadataToTags(experiment));
     await this.ensureSession();
     const args = mergeArgs(
       this.context,
       {
         category: input.category,
         content,
-        ...(input.tags !== undefined ? { tags: input.tags } : {}),
+        ...(tags !== undefined ? { tags } : {}),
         ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
         source: input.source ?? 'automated',
         ...(input.memoryType !== undefined ? { memoryType: input.memoryType } : {}),
@@ -693,6 +945,8 @@ export class NexMemoryBridge {
         code: 'VALIDATION_ERROR',
       });
     }
+    if (input.extra) assertNoEvalLeak(input.extra, 'observe.extra');
+    if (input.extraObservation) assertNoEvalLeak(input.extraObservation, 'observe.extraObservation');
     await this.ensureSession();
     const observation: Record<string, unknown> = {
       ...(input.extraObservation ?? {}),

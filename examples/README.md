@@ -108,6 +108,14 @@ const prior = await memory.loadPriorKnowledge({
 await memory.learn({
   category: 'mistake',
   content: 'Stage-1 mini-eval failed on time questions.',
+  experiment: {
+    splitId: 'stage1-mini',
+    failureMode: 'time-questions',
+    wins: 12,
+    regressions: 3,
+    pValue: 0.04,
+    sealedExposures: 1,
+  },
 });
 await memory.observe({
   entityName: 'Darwin',
@@ -124,6 +132,8 @@ What to learn:
 - Session context is attached to every call; extra MCP fields can be forwarded, but `conversationId` / `project` / `agentId` always win
 - Facts are written as `"Stichwort, Stand TT.MM.JJJJ (Quelle): Aussage."`
 - `QUARANTINE` and server error codes come back as structured results — the bridge does not reword and retry
+- Optional `experiment` metadata (`splitId`, `wins`, `regressions`, `pValue`, `failureMode`, `sealedExposures`) is stored as learn tags so dead ends can be found by failure mode
+- Question ids and gold answers (`questionIds`, `goldAnswers`, …) are rejected in experiment metadata and write `extra` bags
 - Hygiene, replace and delete tools are not part of this bridge
 
 ## memory-darwin-integration.ts (new in v0.4.7)

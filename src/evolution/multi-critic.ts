@@ -121,7 +121,9 @@ export function stripMarkdownForJudging(text: string): string {
       // Horizontal rule (---, ***, ___).
       if (/^\s*([-*_])\1{2,}\s*$/.test(line)) return '';
       // Table separator row (|---|:--:|).
-      if (/\|/.test(line) && /^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|?\s*$/.test(line)) return '';
+      // Two linear checks: one pattern for the whole row backtracks for minutes on
+      // the endless dash lines a looping model can produce.
+      if (line.includes('|') && line.includes('--') && /^[\s:|-]+$/.test(line)) return '';
       let l = line;
       l = l.replace(/^\s*>+\s?/, ''); // blockquote
       l = l.replace(/^\s*#{1,6}\s+/, ''); // ATX header

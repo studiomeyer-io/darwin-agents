@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Style-neutral judging no longer stalls on a table row with an endless dash
+  line, the kind a looping model produces. The check for separator rows took
+  about 10 seconds for 2,000 dashes and grew with the cube of the length.
+  Separator rows are recognised as before.
+
 ## [0.18.1] - 2026-12-20
 
 ### Fixed

@@ -254,6 +254,17 @@ describe('runMultiCritic — normalizeForJudging (v0.7.0)', () => {
 });
 
 describe('stripMarkdownForJudging — hardening (v0.7.0 R1 fixes)', () => {
+  it('drops separator rows in every spelling and stays fast on endless dash lines', () => {
+    for (const row of ['|---|---|', '| :--- | ---: |', '--|--', '  |:-:--|  ']) {
+      assert.equal(stripMarkdownForJudging(`a\n${row}\nb`), stripMarkdownForJudging('a\n\nb'), row);
+    }
+    const start = Date.now();
+    const out = stripMarkdownForJudging(`|${'-'.repeat(20_000)} x`);
+    assert.ok(out.includes('x'));
+    // The old pattern needed about 10 s for 2,000 dashes and grows with the cube.
+    assert.ok(Date.now() - start < 5_000);
+  });
+
   it('preserves prose with a single mid-line pipe (not a table)', () => {
     const out = stripMarkdownForJudging('Choose option A | option B here.');
     assert.ok(out.includes('|'), 'single mid-line pipe must survive');

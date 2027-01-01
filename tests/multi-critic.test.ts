@@ -254,6 +254,22 @@ describe('runMultiCritic — normalizeForJudging (v0.7.0)', () => {
 });
 
 describe('stripMarkdownForJudging — hardening (v0.7.0 R1 fixes)', () => {
+  it('stays fast on long runs of spaces and on a code fence that is never closed', () => {
+    const run = ' '.repeat(100_000);
+    const word = 'a'.repeat(100_000);
+    const start = Date.now();
+    assert.equal(stripMarkdownForJudging(`a${run}b`), `a${run}b`);
+    assert.equal(stripMarkdownForJudging(`|a${run}b|`), `a${run}b`);
+    assert.equal(stripMarkdownForJudging('```' + word + ' x'), '```' + word + ' x');
+    // Linear code needs a few milliseconds, the old patterns needed 25 seconds.
+    assert.ok(Date.now() - start < 5_000);
+  });
+
+  it('keeps the code of every closed fence and leaves an open one alone', () => {
+    assert.equal(stripMarkdownForJudging('```ts\nconst a = 1;\n```\nand ```sh\nb```'), 'const a = 1;\n\nand b');
+    assert.equal(stripMarkdownForJudging('```js\nx\n``` then ```py'), 'x\n then ```py');
+  });
+
   it('drops separator rows in every spelling and stays fast on endless dash lines', () => {
     for (const row of ['|---|---|', '| :--- | ---: |', '--|--', '  |:-:--|  ']) {
       assert.equal(stripMarkdownForJudging(`a\n${row}\nb`), stripMarkdownForJudging('a\n\nb'), row);

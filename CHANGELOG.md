@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.3] - 2027-01-01
+
+### Fixed
+
+- Style-neutral judging and demo sections take linear time on long runs of
+  spaces and on a code fence that is never closed. 100,000 spaces inside a line
+  took 11 seconds, inside a table row 14. The resulting text is the same.
+
 ## [0.18.2] - 2026-12-31
 
 ### Fixed

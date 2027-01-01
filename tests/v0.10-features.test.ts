@@ -110,6 +110,13 @@ describe('demos — selectDemoCandidates', () => {
 // ─── demos.ts — rendering + application ─────────────
 
 describe('demos — buildDemoSection / applyDemoSection / stripDemoSection', () => {
+  it('stays fast on a prompt with a long run of spaces inside', () => {
+    const prompt = `a${' '.repeat(100_000)}b`;
+    const start = Date.now();
+    assert.equal(applyDemoSection(`${prompt} \n`, 'S'), `${prompt}\n\nS`);
+    assert.ok(Date.now() - start < 1_000);
+  });
+
   const demos = selectDemoCandidates([demoExp({ taskType: 'tech', task: 'Explain MCP transports' })]);
 
   it('renders a marker-delimited section with task and excerpt', () => {

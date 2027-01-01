@@ -101,6 +101,30 @@ export interface RunMultiCriticOptions {
 }
 
 /**
+ * Code fences ```lang ... ``` → keep the inner code, drop the fences.
+ *
+ * Written as a scan because the equivalent pattern starts over at every
+ * character of the language name when the closing fence is missing.
+ */
+function dropCodeFences(text: string): string {
+  const fence = '```';
+  const label = /[a-zA-Z0-9_-]*\n?/y;
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf(fence, pos);
+    if (open === -1) break;
+    label.lastIndex = open + fence.length;
+    const codeStart = label.lastIndex + (label.exec(text)?.[0].length ?? 0);
+    const close = text.indexOf(fence, codeStart);
+    if (close === -1) break;
+    out += text.slice(pos, open) + text.slice(codeStart, close);
+    pos = close + fence.length;
+  }
+  return out + text.slice(pos);
+}
+
+/**
  * v0.7.0 — Strip markdown formatting to plain prose for style-bias-free
  * judging. Preserves the words and line structure; removes only formatting
  * tokens (headers, bold/italic, code fences + inline code, links→text,
@@ -109,10 +133,7 @@ export interface RunMultiCriticOptions {
  */
 export function stripMarkdownForJudging(text: string): string {
   if (typeof text !== 'string' || text.length === 0) return '';
-  let out = text;
-
-  // Code fences ```lang ... ``` → keep the inner code, drop the fences.
-  out = out.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_m, code) => code);
+  let out = dropCodeFences(text);
 
   // Block-level, line by line.
   out = out
@@ -134,7 +155,7 @@ export function stripMarkdownForJudging(text: string): string {
       // mid-line pipe), which the old blanket /\|/ test would have stripped.
       const pipeCount = (l.match(/\|/g) ?? []).length;
       if (/^\s*\|/.test(l) || /\|\s*$/.test(l) || pipeCount >= 2) {
-        l = l.replace(/\s*\|\s*/g, ' ').trim();
+        l = l.split('|').map((cell) => cell.trim()).join(' ').trim();
       }
       return l;
     })
@@ -152,7 +173,7 @@ export function stripMarkdownForJudging(text: string): string {
   out = out.replace(/`([^`]+)`/g, '$1'); // inline code
 
   // Tidy whitespace.
-  return out.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  return out.replace(/(?<![ \t])[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // ─── Output Format (shared across all critics) ────────

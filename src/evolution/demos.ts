@@ -256,7 +256,7 @@ export function applyDemoSection(prompt: string, section: string): string {
   if (DEMO_SECTION_PATTERN.test(prompt)) {
     return prompt.replace(DEMO_SECTION_PATTERN, () => section);
   }
-  const trimmed = prompt.replace(/\s+$/, "");
+  const trimmed = prompt.trimEnd();
   return `${trimmed}\n\n${section}`;
 }
 
@@ -267,5 +267,5 @@ export function applyDemoSection(prompt: string, section: string): string {
  */
 export function stripDemoSection(prompt: string): string {
   if (!DEMO_SECTION_PATTERN.test(prompt)) return prompt;
-  return prompt.replace(DEMO_SECTION_PATTERN, "").replace(/\n{3,}/g, "\n\n").replace(/\s+$/, "");
+  return prompt.replace(DEMO_SECTION_PATTERN, "").replace(/\n{3,}/g, "\n\n").trimEnd();
 }
